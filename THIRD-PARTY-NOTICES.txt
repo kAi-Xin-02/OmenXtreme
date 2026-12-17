@@ -1,0 +1,28 @@
+Omen Xtreme is distributed under GPL-3.0-or-later. Complete application source is included.
+
+OmenMon: Copyright (c) 2023 Piotr Szczepanski, GPL-3.0.
+https://github.com/OmenMon/OmenMon
+Source revision d89340e6d4dc9802b609390729b0bfaec05563e2
+HP BIOS command structure, command identifiers and OMEN key event informed this implementation.
+License: LICENSE.md.
+
+OmenCore: Copyright (c) 2024-2026 TheAntiPopAU, MIT.
+https://github.com/theantipopau/omencore
+Source revision 3da5829ba3887d14316887e7b56a44c2682e7934
+WMI model gating, thermal-policy mapping and keyboard layouts adapted in src/hp.rs and src/sensors.rs.
+License: OMENCORE-LICENSE.txt.
+
+This independent application is not affiliated with or endorsed by HP.
+
+Additional protocol reference: TUXOV/hp-wmi-fan-and-backlight-control,
+https://github.com/TUXOV/hp-wmi-fan-and-backlight-control
+The upstream source is
+research material, not compiled into this application. Its documented
+colour-write response size and single-zone read-modify-write behaviour
+guided the verified 8E5F transport correction.
+
+
+The board compatibility list and thermal policy exceptions reference HP WMI Linux driver data (GPL-2.0-or-later), OmenCore ModelCapabilityDatabase and OmenMon BiosCtl.
+https://github.com/torvalds/linux/blob/master/drivers/platform/x86/hp/hp-wmi.c
+https://github.com/theantipopau/omencore
+https://github.com/OmenMon/OmenMon

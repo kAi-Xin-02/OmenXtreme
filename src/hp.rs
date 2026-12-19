@@ -45,6 +45,116 @@ pub fn current() -> Option<usize> {
     let id = active().ok()?;
     (0..4).find(|&i| plan(i) == id)
 }
+fn saver_state() -> Result<u32> {
+    use windows_sys::Win32::System::Registry::*;
+    let mut value = 0u32;
+    let mut size = 4;
+    let result = unsafe {
+        RegGetValueA(
+            HKEY_LOCAL_MACHINE,
+            c"SYSTEM\\CurrentControlSet\\Control\\Power".as_ptr().cast(),
+            c"EnergySaverState".as_ptr().cast(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut value as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    ensure!(result == 0, "Cannot read Windows Energy Saver");
+    Ok(value)
+}
+
+fn energy_saver(enabled: bool) -> Result<()> {
+    let value: u32 = if enabled { 1 } else { 2 };
+    if saver_state()? == value {
+        return Ok(());
+    }
+    type Publish = unsafe extern "system" fn(u64, *const (), *const u32, u32, *const ()) -> i32;
+    let status = unsafe {
+        let library = libloading::Library::new(r"C:\Windows\System32\ntdll.dll")?;
+        let publish = library.get::<Publish>(b"RtlPublishWnfStateData\0")?;
+        publish(
+            0x41C6013DA3BC3075,
+            std::ptr::null(),
+            &value,
+            4,
+            std::ptr::null(),
+        )
+    };
+    ensure!(status == 0, "Windows refused Energy Saver");
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        if saver_state()? == value {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("Energy Saver switch unconfirmed")
+}
+
+fn overlay_limits() -> Result<[u32; 2]> {
+    let result = cfg(&["/qh", "OVERLAY_SCHEME_MIN", "SUB_PROCESSOR", "PROCFREQMAX"])?;
+    let mut lines = result.lines().rev().filter(|line| !line.trim().is_empty());
+    let mut read = || {
+        let hex = lines
+            .next()?
+            .split_whitespace()
+            .last()?
+            .strip_prefix("0x")?;
+        u32::from_str_radix(hex, 16).ok()
+    };
+    let dc = read().context("Cannot read DC overlay frequency")?;
+    let ac = read().context("Cannot read AC overlay frequency")?;
+    Ok([ac, dc])
+}
+
+fn adjust_overlay(eco: bool) -> Result<()> {
+    let path = data("eco-overlay.json");
+    if !eco && !path.exists() {
+        return Ok(());
+    }
+    let current = overlay_limits()?;
+    let saved: [u32; 2] = if path.exists() {
+        serde_json::from_slice(&fs::read(&path)?)?
+    } else {
+        fs::write(&path, serde_json::to_vec(&current)?)?;
+        current
+    };
+    let mut target = current;
+    for (index, flag) in ["/setacvalueindex", "/setdcvalueindex"].iter().enumerate() {
+        let original = saved[index];
+        if eco && (current[index] == 0 || current[index] > 2000) {
+            target[index] = 2000;
+        } else if !eco && current[index] == 2000 {
+            target[index] = original;
+        }
+        if target[index] != current[index] {
+            cfg(&[
+                flag,
+                "OVERLAY_SCHEME_MIN",
+                "SUB_PROCESSOR",
+                "PROCFREQMAX",
+                &target[index].to_string(),
+            ])?;
+        }
+    }
+    ensure!(overlay_limits()? == target, "Power overlay readback failed");
+    if !eco {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+pub fn sync_saver(mode: Option<usize>) -> Result<()> {
+    if let Some(i) = mode {
+        adjust_overlay(i == 0)?;
+        energy_saver(i == 0)?;
+    } else if data("eco-overlay.json").exists() {
+        adjust_overlay(false)?;
+        energy_saver(false)?;
+    }
+    Ok(())
+}
+
 fn prepare(i: usize) -> Result<String> {
     let id = plan(i);
     let name = format!("Victus Control - {}", MODES[i]);
@@ -70,10 +180,33 @@ fn prepare(i: usize) -> Result<String> {
     for arg in ["/setacvalueindex", "/setdcvalueindex"] {
         cfg(&[arg, &id, "SUB_PROCESSOR", "PROCTHROTTLEMIN", "5"])?;
         cfg(&[arg, &id, "SUB_PROCESSOR", "PROCTHROTTLEMAX", "100"])?;
+        cfg(&[
+            arg,
+            &id,
+            "SUB_ENERGYSAVER",
+            "ESBATTTHRESHOLD",
+            if i == 0 { "100" } else { "0" },
+        ])?;
     }
     if i == 0 {
         for setting in ["/setacvalueindex", "/setdcvalueindex"] {
-            cfg(&[setting, &id, "SUB_PROCESSOR", "PROCFREQMAX", "2000"])?;
+            cfg(&[setting, &id, "SUB_PROCESSOR", "PERFBOOSTMODE", "0"])?;
+            cfg(&[setting, &id, "SUB_ENERGYSAVER", "ESPOLICY", "1"])?;
+            for key in ["PROCFREQMAX", "PROCFREQMAX1"] {
+                cfg(&[setting, &id, "SUB_PROCESSOR", key, "2000"])?;
+            }
+        }
+        for profile in [
+            "PROFILE_CONSTRAINED",
+            "PROFILE_BACKGROUND",
+            "PROFILE_ECO",
+            "PROFILE_MULTIMEDIA",
+            "PROFILE_GAMEMODE",
+            "PROFILE_LOWLATENCY",
+        ] {
+            for setting in ["/setacprofileindex", "/setdcprofileindex"] {
+                cfg(&[setting, &id, profile, "PROCFREQMAX", "2000"])?;
+            }
         }
     }
     Ok(id)
@@ -262,6 +395,8 @@ impl Hp {
             self.thermal() || i < 2,
             "Performance and Ultra require verified HP firmware"
         );
+        let previous_id = active()?;
+        let previous = (0..4).find(|&j| plan(j) == previous_id);
         let id = prepare(i)?;
         ensure!(i < 2 || power().0, "Connect AC power first");
         if self.thermal() {
@@ -271,13 +406,16 @@ impl Hp {
                 return Err(e);
             }
         }
-        if let Err(e) = cfg(&["/setactive", &id])
+        if let Err(e) = adjust_overlay(i == 0)
+            .and_then(|_| cfg(&["/setactive", &id]))
             .and_then(|_| active())
             .and_then(|v| {
                 ensure!(v == id, "Power plan unconfirmed");
-                Ok(())
+                energy_saver(i == 0)
             })
         {
+            let _ = cfg(&["/setactive", &previous_id]);
+            let _ = sync_saver(previous);
             if self.thermal() {
                 let _ = self.firmware(1);
             }
@@ -326,6 +464,7 @@ impl Hp {
             self.firmware(1)?;
             fs::remove_file(marker)?;
         }
+        sync_saver(None)?;
         let saved = data("previous-power-plan.txt");
         if saved.exists() {
             let id = fs::read_to_string(&saved)?;

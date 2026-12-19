@@ -110,6 +110,7 @@ pub fn run(rx: Receiver<Request>, send: impl Fn(Update)) {
     let mut poll = start;
     let mut check = start;
     let mut mode = current();
+    let mut on_ac = power().0;
     let mut cpu: Option<Cpu> = None;
     let mut gpu: Option<Gpu> = None;
     let mut request = Some(Request::Refresh);
@@ -140,6 +141,7 @@ pub fn run(rx: Receiver<Request>, send: impl Fn(Update)) {
                     mode = current();
                     if let Some(h) = hp.as_ref() {
                         report_ready(h, mode, &send);
+                        sync_saver(mode)?;
                     }
                     poll = now;
                 }
@@ -243,6 +245,12 @@ pub fn run(rx: Receiver<Request>, send: impl Fn(Update)) {
             }
             if now >= poll {
                 poll = now + Duration::from_secs(5);
+                let ac = power().0;
+                if on_ac != ac {
+                    on_ac = ac;
+                    mode = current();
+                    sync_saver(mode)?;
+                }
                 let needs_sensors = visible || mode == Some(3);
                 if needs_sensors && !sensor_session {
                     cpu = if h.ec() { Cpu::open() } else { None };

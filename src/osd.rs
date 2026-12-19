@@ -4,6 +4,30 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::*,
 };
 const CLASS: *const u8 = c"OmenXtremeProfile".as_ptr().cast();
+fn dark_theme() -> bool {
+    match std::fs::read_to_string(crate::hp::data("theme.txt")).as_deref() {
+        Ok("Dark") => true,
+        Ok("Light") => false,
+        _ => unsafe {
+            use windows_sys::Win32::System::Registry::*;
+            let mut value = 1u32;
+            let mut size = 4;
+            RegGetValueA(
+                HKEY_CURRENT_USER,
+                c"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
+                    .as_ptr()
+                    .cast(),
+                c"AppsUseLightTheme".as_ptr().cast(),
+                RRF_RT_REG_DWORD,
+                null_mut(),
+                (&mut value as *mut u32).cast(),
+                &mut size,
+            ) == 0
+                && value == 0
+        },
+    }
+}
+
 pub fn show(index: usize) {
     if index >= 4 {
         return;
@@ -71,6 +95,7 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
                 let mut ps: PAINTSTRUCT = std::mem::zeroed();
                 let dc = BeginPaint(hwnd, &mut ps);
                 let i = (GetWindowLongPtrA(hwnd, GWLP_USERDATA) as usize).min(3);
+                let dark = dark_theme();
                 let accent = [0x69bb36, 0x346bf4, 0xec872a, 0x4642ec][i];
                 let fill = |x, y, right, bottom, color| {
                     let brush = CreateSolidBrush(color);
@@ -87,7 +112,7 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
                     DeleteObject(brush);
                 };
                 fill(0, 0, 312, 76, 0x686763);
-                fill(1, 1, 311, 75, 0xe9edf0);
+                fill(1, 1, 311, 75, if dark { 0x2e2c2b } else { 0xe9edf0 });
                 fill(18, 18, 23, 58, accent);
                 for j in 0..4 {
                     let x = 231 + j * 16;
@@ -96,7 +121,13 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
                         47 - j * 6,
                         x + 10,
                         56,
-                        if j <= i as i32 { accent } else { 0xc5c7ca },
+                        if j <= i as i32 {
+                            accent
+                        } else if dark {
+                            0x535150
+                        } else {
+                            0xc5c7ca
+                        },
                     );
                 }
                 SetBkMode(dc, TRANSPARENT as i32);
@@ -121,7 +152,15 @@ unsafe extern "system" fn paint(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
                         c"Segoe UI".as_ptr().cast(),
                     );
                     let old = SelectObject(dc, font);
-                    SetTextColor(dc, if y == 12 { 0x565757 } else { 0x18191a });
+                    SetTextColor(
+                        dc,
+                        match (dark, y == 12) {
+                            (true, true) => 0xc0c7c9,
+                            (true, false) => 0xe9f2f5,
+                            (false, true) => 0x565757,
+                            (false, false) => 0x18191a,
+                        },
+                    );
                     TextOutA(dc, 39, y, line.as_ptr(), line.len() as i32);
                     SelectObject(dc, old);
                     DeleteObject(font);

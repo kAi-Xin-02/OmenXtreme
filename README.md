@@ -24,6 +24,10 @@
 | 🎨 Lighting | Adjust brightness, choose an effect or set individual colours for supported RGB zones. |
 | 🔋 Charging | Adjust an existing compatible charge service from 50% to 99%. |
 
+The current source includes a dashboard Light Theme / Dark Theme button beside Restore Colour. Choose System under **Details → Theme** to follow Windows again.
+
+On supported Windows 11 builds, Eco enables Energy Saver and applies the 2 GHz limit to the AC and battery power settings. The other modes turn Energy Saver off. The 2 GHz setting was verified while plugged in on a Victus 15-fb3xxx.
+
 Close the dashboard to release its memory. The tray controller keeps listening for shortcuts.
 
 ## Compatibility
@@ -45,7 +49,7 @@ Ultra requests Balanced if a temperature is missing, CPU reaches 95 °C, GPU rea
 
 ## Getting started
 
-Download **OmenXtreme-3.4.0-Setup.exe** and the SHA-256 file from the [v3.4.0-beta.1 pre-release](https://github.com/kAi-Xin-02/OmenXtreme/releases/tag/v3.4.0-beta.1). Verify the installer in PowerShell before opening it.
+The beta installer predates the Eco and theme updates on the main branch. Download **OmenXtreme-3.4.0-Setup.exe** and the SHA-256 file from the [v3.4.0-beta.1 pre-release](https://github.com/kAi-Xin-02/OmenXtreme/releases/tag/v3.4.0-beta.1). Verify the installer in PowerShell before opening it.
 
     Get-FileHash .\OmenXtreme-3.4.0-Setup.exe -Algorithm SHA256
 

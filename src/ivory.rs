@@ -955,14 +955,19 @@ impl App {
                 }
                 plate(p, rect(14., 359., 836., 58.));
                 label(p, 29., 380., "BATTERY CHARGE LIMIT", 17., theme.ink);
-                if let Some((stop, start)) = self.charge {
+                if let Some((stop, _)) = self.charge {
+                    let battery = charge::Battery::read();
                     label(
                         p,
                         29.,
                         397.,
-                        format!("{stop}% active · resumes at {start}%"),
-                        14.,
-                        theme.secondary,
+                        format!("{stop}% · {}", battery.label(stop)),
+                        13.,
+                        if matches!(battery, charge::Battery::Charging(n) if n > stop) {
+                            C::from_rgb(220, 88, 44)
+                        } else {
+                            theme.secondary
+                        },
                     );
                     scale(
                         ui,
@@ -1036,6 +1041,31 @@ impl App {
                     "Windows profiles only. HP fan controls unavailable."
                 });
                 ui.label(&self.status);
+                if let Some((stop, start)) = self.charge {
+                    ui.separator();
+                    let battery = charge::Battery::read();
+                    ui.label(format!(
+                        "{}  ·  Stop at {stop}%  ·  Resume at {start}%",
+                        battery.label(stop)
+                    ));
+                    if matches!(battery, charge::Battery::Idle(n) if n > stop) {
+                        ui.label("Above the limit. Unplug to discharge naturally.");
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.protect_charge,
+                            "Delay automatic sleep while charging to the limit",
+                        )
+                        .changed()
+                    {
+                        self.send(Request::ChargeSleep(self.protect_charge));
+                    }
+                    if self.sleep_delayed {
+                        ui.label("Sleep delayed during charging. The screen can turn off.");
+                    }
+                    ui.label("Manual sleep and shutdown can interrupt the limiter.");
+                    ui.separator();
+                }
                 if ui
                     .checkbox(&mut self.omen, "OMEN key cycles modes")
                     .changed()

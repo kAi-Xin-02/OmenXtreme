@@ -62,6 +62,7 @@ pub enum Request {
     Exit,
     Refresh,
     Charge(u8),
+    ChargeSleep(bool),
     Visibility(bool),
     OmenEnabled(bool),
 }
@@ -79,6 +80,7 @@ pub enum Update {
     Error(String),
     Done,
     Charge(Option<(u8, u8)>),
+    ChargeSleep(bool),
     Diagnostic(String),
     ThermalFallback,
     Lighting(Light),
@@ -113,9 +115,40 @@ pub fn run(rx: Receiver<Request>, send: impl Fn(Update)) {
     let mut on_ac = power().0;
     let mut cpu: Option<Cpu> = None;
     let mut gpu: Option<Gpu> = None;
+    let mut guard = crate::charge::ChargeGuard::default();
+    let mut guard_active = false;
+    let mut protect = crate::charge::protect_sleep();
+    let mut limits = None;
+    let mut service_check = start;
+    let mut guard_check = start;
     let mut request = Some(Request::Refresh);
     loop {
         let now = Instant::now();
+        if now >= service_check {
+            service_check = now + Duration::from_secs(30);
+            if hp.as_ref().is_some_and(Hp::gaming) {
+                let current = crate::charge::current().ok();
+                if current != limits {
+                    limits = current;
+                    send(Update::Charge(limits));
+                }
+            }
+        }
+        if now >= guard_check {
+            guard_check = now + Duration::from_secs(2);
+            let stop = limits.filter(|_| protect).map(|(stop, _)| stop);
+            match guard.update(now, stop) {
+                Ok(active) if active != guard_active => {
+                    guard_active = active;
+                    send(Update::ChargeSleep(active));
+                }
+                Err(error) => {
+                    guard_check = now + Duration::from_secs(10);
+                    send(Update::Error(error.to_string()));
+                }
+                _ => {}
+            }
+        }
         let result = (|| -> Result<()> {
             match request.take() {
                 Some(Request::Visibility(show)) => {
@@ -129,11 +162,13 @@ pub fn run(rx: Receiver<Request>, send: impl Fn(Update)) {
                         h.reset()?;
                     }
                     let next = Hp::connect()?;
-                    send(Update::Charge(if next.gaming() {
+                    limits = if next.gaming() {
                         crate::charge::current().ok()
                     } else {
                         None
-                    }));
+                    };
+                    send(Update::Charge(limits));
+                    guard_check = now;
                     hp = Some(next);
                     cpu = None;
                     gpu = None;
@@ -147,7 +182,15 @@ pub fn run(rx: Receiver<Request>, send: impl Fn(Update)) {
                 }
                 Some(Request::Charge(stop)) => {
                     ensure!(hp.as_ref().is_some_and(Hp::gaming), "Unsupported firmware");
-                    send(Update::Charge(Some(crate::charge::apply(stop)?)));
+                    service_check = now;
+                    guard_check = now;
+                    limits = Some(crate::charge::apply(stop)?);
+                    send(Update::Charge(limits));
+                }
+                Some(Request::ChargeSleep(enabled)) => {
+                    std::fs::write(data("charge-sleep.txt"), if enabled { "on" } else { "off" })?;
+                    protect = enabled;
+                    guard_check = now;
                 }
                 Some(Request::Exit) => {
                     if let Some(h) = hp.as_mut() {

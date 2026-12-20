@@ -84,6 +84,8 @@ struct App {
     history: Vec<[Option<u8>; 2]>,
     ready: bool,
     charge: Option<(u8, u8)>,
+    protect_charge: bool,
+    sleep_delayed: bool,
     target: u8,
     rgb: bool,
     light: Light,
@@ -120,6 +122,8 @@ impl App {
             history: vec![],
             ready: false,
             charge: None,
+            protect_charge: charge::protect_sleep(),
+            sleep_delayed: false,
             target: 80,
             rgb: false,
             light: Light {
@@ -207,6 +211,7 @@ impl App {
                         e
                     };
                 }
+                Update::ChargeSleep(active) => self.sleep_delayed = active,
                 Update::Charge(value) => {
                     self.charge = value;
                     if let Some((stop, start)) = value {

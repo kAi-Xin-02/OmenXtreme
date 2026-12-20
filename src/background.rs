@@ -114,6 +114,7 @@ pub fn run(open: bool) {
     let mut thermal = false;
     let mut zones = None;
     let mut charge = None;
+    let mut sleep_delayed = false;
     let mut light = None;
     let mut color = None;
     let mut problem = None;
@@ -144,6 +145,7 @@ pub fn run(open: bool) {
                             );
                         }
                         let _ = write_message(&mut stream, &Update::Charge(charge));
+                        let _ = write_message(&mut stream, &Update::ChargeSleep(sleep_delayed));
                         let _ = write_message(&mut stream, &Update::OmenEnabled(omen));
                         if let Some(value) = light {
                             let _ = write_message(&mut stream, &Update::Lighting(value));
@@ -214,6 +216,7 @@ pub fn run(open: bool) {
                         problem = None;
                     }
                     Update::Charge(value) => charge = *value,
+                    Update::ChargeSleep(active) => sleep_delayed = *active,
                     Update::Lighting(value) => {
                         if value.level > 0 {
                             let _ =
